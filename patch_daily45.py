@@ -46,11 +46,8 @@ async def arm_daily_entry_stop(symbol: str, trade: dict, entry_price: float, sid
 
 '''
 
-PEAK = re.compile(
-    r'^([ \t]*)trade\["peak_r"\] = max\(float\(trade\.get\("peak_r"\) or current_r\), current_r\)\n',
-    re.M,
-)
-DEF = re.compile(r'^async def arm_one_r_lock\(', re.M)
+DEF = re.compile(r"^async def arm_one_r_lock\(", re.M)
+CALL = re.compile(r"^([ \t]*)await arm_one_r_lock\(", re.M)
 
 
 def main() -> int:
@@ -62,18 +59,17 @@ def main() -> int:
         print("STOPPED daily45 patch is already in this file")
         return 2
     defs = list(DEF.finditer(original))
-    peaks = list(PEAK.finditer(original))
-    if len(defs) != 1 or len(peaks) != 2:
-        print(f"STOPPED def={len(defs)} peak={len(peaks)}")
+    calls = list(CALL.finditer(original))
+    if len(defs) != 1 or not (1 <= len(calls) <= 4):
+        print(f"STOPPED def={len(defs)} calls={len(calls)}")
         return 2
-    BACKUP.write_text(original, encoding="utf-8")
-    src = PEAK.sub(
-        lambda m: m.group(0) + m.group(1) + "await arm_daily_entry_stop(symbol, trade, entry_price, side, current_r)\n",
+    src = CALL.sub(
+        lambda m: m.group(1) + "await arm_daily_entry_stop(symbol, trade, entry_price, side, current_r)\n" + m.group(0),
         original,
-        count=2,
     )
     at = DEF.search(src).start()
     src = src[:at] + FUNC + src[at:]
+    BACKUP.write_text(original, encoding="utf-8")
     ROOT.write_text(src, encoding="utf-8")
     try:
         py_compile.compile(str(ROOT), doraise=True)
@@ -81,11 +77,13 @@ def main() -> int:
         print(f"STOPPED compile: {exc}")
         ROOT.write_text(original, encoding="utf-8")
         return 2
-    if src.count("await arm_daily_entry_stop(") != 2 or src.count("async def arm_daily_entry_stop(") != 1:
-        print("STOPPED verify")
+    n_def = src.count("async def arm_daily_entry_stop(")
+    n_call = src.count("await arm_daily_entry_stop(")
+    if n_def != 1 or n_call != len(calls):
+        print(f"STOPPED verify def={n_def} calls={n_call}")
         ROOT.write_text(original, encoding="utf-8")
         return 2
-    print("DONE pieces=3")
+    print(f"DONE pieces={1 + n_call}")
     print(f"backup={BACKUP.name}")
     return 0
 
