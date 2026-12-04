@@ -4,7 +4,7 @@ Crowd is sized on its real stop, not the $35 floor. Exchange-min above 0.60%
 tries the next coin. Nothing else changes."""
 import pathlib
 import py_compile
-import shutil
+import re
 import sys
 
 ROOT = pathlib.Path("/root/phoenix_bot/main.py")
@@ -33,58 +33,66 @@ def main() -> int:
         return 2
     src = src.replace(old_head, new_head, 1)
 
-    old_qty = '''            qty = await calculate_position_size(
-                symbol, entry_price, atr,
-                strategy_risk=risk, leverage=used_leverage, equity=equity, tier=tier, risk_mult=risk_mult
-            )
-            if qty <= 0:
-                active_trades[strategy_name].pop(symbol, None)
-                return False
-'''
-    new_qty = '''            is_crowd_sz = bool((quality_report or {}).get("crowd"))
-            is_daily_sz = bool((quality_report or {}).get("daily_carry"))
-            if is_crowd_sz and stop_dist > 0 and equity > 0:
-                target_usd = equity * float(getattr(config, "CROWD_RISK", 0.0010))
-                qty = await adjust_quantity(symbol, target_usd / stop_dist)
-                min_not = await get_symbol_min_notional(symbol)
-                if qty > 0 and entry_price > 0 and (qty * entry_price) + 1e-9 < min_not:
-                    need = await adjust_quantity(symbol, (min_not * 1.02) / entry_price)
-                    need_risk = (need * stop_dist / equity) if need > 0 else 9.0
-                    cap = float(getattr(config, "MAX_SIZED_RISK", 0.006))
-                    if need <= 0 or need_risk > cap + 1e-9:
-                        logger.info(
-                            f"🚫 CROWD size {symbol} | exchange min ${min_not:.2f} "
-                            f"forces {need_risk * 100:.2f}% > {cap * 100:.2f}%"
-                        )
-                        active_trades[strategy_name].pop(symbol, None)
-                        occupied_symbols.pop(symbol, None)
-                        place_full_entry_order.last_fail = "crowd_min"
-                        return False
-                    logger.info(
-                        f"📏 CROWD min {symbol} | notional ${need * entry_price:.2f} "
-                        f"risk {need_risk * 100:.2f}%"
-                    )
-                    qty = need
-                if qty <= 0:
-                    logger.info(f"🚫 CROWD size {symbol} | qty=0 target=${target_usd:.2f}")
-                    active_trades[strategy_name].pop(symbol, None)
-                    occupied_symbols.pop(symbol, None)
-                    place_full_entry_order.last_fail = "crowd_min"
-                    return False
-            else:
-                qty = await calculate_position_size(
-                    symbol, entry_price, atr,
-                    strategy_risk=risk, leverage=used_leverage, equity=equity, tier=tier, risk_mult=risk_mult
-                )
-                if qty <= 0 and not is_daily_sz:
-                    active_trades[strategy_name].pop(symbol, None)
-                    return False
-'''
-    if src.count(old_qty) != 1:
-        print(f"STOPPED qty count={src.count(old_qty)}")
+    old_qty = None
+    qty_pat = re.compile(
+        r"(?P<ind>[ \t]*)qty = await calculate_position_size\(\s*"
+        r"symbol, entry_price, atr,\s*"
+        r"strategy_risk=risk, leverage=used_leverage, equity=equity, tier=tier, risk_mult=risk_mult,\s*"
+        r"final_stop=lane_final,\s*"
+        r"\)\s*"
+        r"if qty <= 0:\s*"
+        r"active_trades\[strategy_name\]\.pop\(symbol, None\)\s*"
+        r"return False\n"
+    )
+    qty_hits = list(qty_pat.finditer(src))
+    if len(qty_hits) != 1:
+        print(f"STOPPED qty count={len(qty_hits)}")
         ROOT.write_text(original, encoding="utf-8")
         return 2
-    src = src.replace(old_qty, new_qty, 1)
+    ind = qty_hits[0].group("ind")
+    i4 = ind + "    "
+    new_qty = (
+        f"{ind}is_crowd_sz = bool((quality_report or {{}}).get(\"crowd\"))\n"
+        f"{ind}is_daily_sz = bool((quality_report or {{}}).get(\"daily_carry\"))\n"
+        f"{ind}if is_crowd_sz and stop_dist > 0 and equity > 0:\n"
+        f"{i4}target_usd = equity * float(getattr(config, \"CROWD_RISK\", 0.0010))\n"
+        f"{i4}qty = await adjust_quantity(symbol, target_usd / stop_dist)\n"
+        f"{i4}min_not = await get_symbol_min_notional(symbol)\n"
+        f"{i4}if qty > 0 and entry_price > 0 and (qty * entry_price) + 1e-9 < min_not:\n"
+        f"{i4}    need = await adjust_quantity(symbol, (min_not * 1.02) / entry_price)\n"
+        f"{i4}    need_risk = (need * stop_dist / equity) if need > 0 else 9.0\n"
+        f"{i4}    cap = float(getattr(config, \"MAX_SIZED_RISK\", 0.006))\n"
+        f"{i4}    if need <= 0 or need_risk > cap + 1e-9:\n"
+        f"{i4}        logger.info(\n"
+        f"{i4}            f\"🚫 CROWD size {{symbol}} | exchange min ${{min_not:.2f}} \"\n"
+        f"{i4}            f\"forces {{need_risk * 100:.2f}}% > {{cap * 100:.2f}}%\"\n"
+        f"{i4}        )\n"
+        f"{i4}        active_trades[strategy_name].pop(symbol, None)\n"
+        f"{i4}        occupied_symbols.pop(symbol, None)\n"
+        f"{i4}        place_full_entry_order.last_fail = \"crowd_min\"\n"
+        f"{i4}        return False\n"
+        f"{i4}    logger.info(\n"
+        f"{i4}        f\"📏 CROWD min {{symbol}} | notional ${{need * entry_price:.2f}} \"\n"
+        f"{i4}        f\"risk {{need_risk * 100:.2f}}%\"\n"
+        f"{i4}    )\n"
+        f"{i4}    qty = need\n"
+        f"{i4}if qty <= 0:\n"
+        f"{i4}    logger.info(f\"🚫 CROWD size {{symbol}} | qty=0 target=${{target_usd:.2f}}\")\n"
+        f"{i4}    active_trades[strategy_name].pop(symbol, None)\n"
+        f"{i4}    occupied_symbols.pop(symbol, None)\n"
+        f"{i4}    place_full_entry_order.last_fail = \"crowd_min\"\n"
+        f"{i4}    return False\n"
+        f"{ind}else:\n"
+        f"{i4}qty = await calculate_position_size(\n"
+        f"{i4}    symbol, entry_price, atr,\n"
+        f"{i4}    strategy_risk=risk, leverage=used_leverage, equity=equity, tier=tier, risk_mult=risk_mult,\n"
+        f"{i4}    final_stop=lane_final,\n"
+        f"{i4})\n"
+        f"{i4}if qty <= 0 and not is_daily_sz:\n"
+        f"{i4}    active_trades[strategy_name].pop(symbol, None)\n"
+        f"{i4}    return False\n"
+    )
+    src = src[:qty_hits[0].start()] + new_qty + src[qty_hits[0].end():]
 
     old_daily = '''    best = None
     for _, sym in liquid:
