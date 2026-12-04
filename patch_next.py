@@ -94,146 +94,103 @@ def main() -> int:
     )
     src = src[:qty_hits[0].start()] + new_qty + src[qty_hits[0].end():]
 
-    old_daily = '''    best = None
-    for _, sym in liquid:
-        if any(sym in trades for trades in active_trades.values()):
-            continue
-        scored = await daily_score(sym)
-        if not scored:
-            continue
-        side = "BUY" if scored["score"] > 0 else "SELL"
-        rate = float(funds.get(sym) or 0.0)
-        if not daily_funding_ok(side, rate):
-            continue
-        if best is None or abs(scored["score"]) > abs(best["score"]):
-            best = {"symbol": sym, "side": side, "funding": rate, **scored}
-    if not best:
-        logger.info(f"📅 DailyCarry | no trade | scanned={len(liquid)}")
-        return
-    sym = best["symbol"]
-    side = best["side"]
-    px = float(best["px"])
-    if px <= 0:
-        return
-    idx_now = await get_index_direction()
-    ok_idx, why_idx = index_entry_allowed(idx_now, side)
-    if not ok_idx:
-        logger.info(f"🚫 DAILY index {sym} | {why_idx}")
-        return
-    try:
-        book = await client.futures_order_book(symbol=sym, limit=5)
-        bid = float(book["bids"][0][0])
-        ask = float(book["asks"][0][0])
-        mid = (bid + ask) / 2.0
-        if mid <= 0 or (ask - bid) / mid > 0.0015:
-            logger.info(f"📅 DailyCarry skip {sym} | wide book")
-            return
-        px = mid
-    except Exception as e:
-        logger.info(f"📅 DailyCarry book {sym} | {e}")
-        return
-    dist = float(best["atr"]) * float(getattr(config, "DAILY_CARRY_STOP_ATR", 1.20))
-    dist = min(max(dist, px * float(getattr(config, "DAILY_CARRY_STOP_MIN_PCT", 0.012))),
-               px * float(getattr(config, "DAILY_CARRY_STOP_MAX_PCT", 0.035)))
-    _momentum_stop[sym] = dist
-    mrs = strategy_by_name("MomentumRS")
-    if mrs is None:
-        return
-    quality = {
-        "tier": "B",
-        "score": 72,
-        "daily_carry": True,
-        "momentum_rs": False,
-        "impulse": False,
-        "risk_multiplier": 1.0,
-    }
-    logger.info(
-        f"📅 DAILY {side} {sym} | 7d={best['ret']*100:+.1f}% score={best['score']:.2f} "
-        f"funding={best['funding']*100:.4f}% stop={dist/px*100:.2f}%"
+    daily_pat = re.compile(
+        r"(?P<ind>[ \t]*)best = None\n"
+        r"[ \t]*rejected = \{\"range\": 0, \"spike\": 0, \"funding\": 0, \"busy\": 0, \"none\": 0\}\n"
+        r".*?"
+        r"await place_full_entry_order\(\s*"
+        r"mrs, sym, side, px, dist, \"B\", \"MomentumRS\",\s*"
+        r"0\.72, quality, None, None, 1\.0,\s*"
+        r"\)\n",
+        re.S,
     )
-    await place_full_entry_order(
-        mrs, sym, side, px, dist, "B", "MomentumRS",
-        0.72, quality, None, None, 1.0,
-    )
-'''
-    new_daily = '''    ranked = []
-    for _, sym in liquid:
-        if any(sym in trades for trades in active_trades.values()):
-            continue
-        if sym in TRADFI_BLACKLIST or sym in _IMPULSE_STOCKS or sym in temp_notional_blacklist:
-            continue
-        scored = await daily_score(sym)
-        if not scored:
-            continue
-        side = "BUY" if scored["score"] > 0 else "SELL"
-        rate = float(funds.get(sym) or 0.0)
-        if not daily_funding_ok(side, rate):
-            continue
-        ranked.append({"symbol": sym, "side": side, "funding": rate, **scored})
-    ranked.sort(key=lambda row: abs(row["score"]), reverse=True)
-    if not ranked:
-        logger.info(f"📅 DailyCarry | no trade | scanned={len(liquid)}")
-        return
-    mrs = strategy_by_name("MomentumRS")
-    if mrs is None:
-        return
-    for best in ranked[:6]:
-        sym = best["symbol"]
-        if sym in TRADFI_BLACKLIST or sym in _IMPULSE_STOCKS or sym in temp_notional_blacklist:
-            continue
-        side = best["side"]
-        px = float(best["px"])
-        if px <= 0:
-            continue
-        idx_now = await get_index_direction()
-        ok_idx, why_idx = index_entry_allowed(idx_now, side)
-        if not ok_idx:
-            logger.info(f"🚫 DAILY index {sym} | {why_idx}")
-            return
-        try:
-            book = await client.futures_order_book(symbol=sym, limit=5)
-            bid = float(book["bids"][0][0])
-            ask = float(book["asks"][0][0])
-            mid = (bid + ask) / 2.0
-            if mid <= 0 or (ask - bid) / mid > 0.0015:
-                logger.info(f"📅 DailyCarry skip {sym} | wide book")
-                return
-            px = mid
-        except Exception as e:
-            logger.info(f"📅 DailyCarry book {sym} | {e}")
-            return
-        dist = float(best["atr"]) * float(getattr(config, "DAILY_CARRY_STOP_ATR", 1.20))
-        dist = min(max(dist, px * float(getattr(config, "DAILY_CARRY_STOP_MIN_PCT", 0.012))),
-                   px * float(getattr(config, "DAILY_CARRY_STOP_MAX_PCT", 0.035)))
-        _momentum_stop[sym] = dist
-        quality = {
-            "tier": "B",
-            "score": 72,
-            "daily_carry": True,
-            "momentum_rs": False,
-            "impulse": False,
-            "risk_multiplier": 1.0,
-        }
-        logger.info(
-            f"📅 DAILY {side} {sym} | 7d={best['ret']*100:+.1f}% score={best['score']:.2f} "
-            f"funding={best['funding']*100:.4f}% stop={dist/px*100:.2f}%"
-        )
-        opened = await place_full_entry_order(
-            mrs, sym, side, px, dist, "B", "MomentumRS",
-            0.72, quality, None, None, 1.0,
-        )
-        if opened:
-            return
-        if sym in SYMBOL_BLACKLIST or sym in temp_notional_blacklist:
-            logger.info(f"📅 DailyCarry next after stock {sym}")
-            continue
-        return
-'''
-    if src.count(old_daily) != 1:
-        print(f"STOPPED daily count={src.count(old_daily)}")
+    daily_hits = list(daily_pat.finditer(src))
+    if len(daily_hits) != 1:
+        print(f"STOPPED daily count={len(daily_hits)}")
         ROOT.write_text(original, encoding="utf-8")
         return 2
-    src = src.replace(old_daily, new_daily, 1)
+    ind = daily_hits[0].group("ind")
+    i4 = ind + "    "
+    i8 = i4 + "    "
+    i12 = i8 + "    "
+    new_daily = (
+        f"{ind}ranked = []\n"
+        f"{ind}rejected = {{\"range\": 0, \"spike\": 0, \"funding\": 0, \"busy\": 0, \"none\": 0}}\n"
+        f"{ind}for _, sym in liquid:\n"
+        f"{i4}if any(sym in trades for trades in active_trades.values()):\n"
+        f"{i8}rejected[\"busy\"] += 1\n"
+        f"{i8}continue\n"
+        f"{i4}if sym in TRADFI_BLACKLIST or sym in _IMPULSE_STOCKS or sym in temp_notional_blacklist:\n"
+        f"{i8}continue\n"
+        f"{i4}scored = await daily_score(sym)\n"
+        f"{i4}if not scored or scored.get(\"score\") is None:\n"
+        f"{i8}rejected[(scored or {{}}).get(\"reject\") or \"none\"] += 1\n"
+        f"{i8}continue\n"
+        f"{i4}side = \"BUY\" if scored[\"score\"] > 0 else \"SELL\"\n"
+        f"{i4}rate = float(funds.get(sym) or 0.0)\n"
+        f"{i4}if not daily_funding_ok(side, rate):\n"
+        f"{i8}rejected[\"funding\"] += 1\n"
+        f"{i8}continue\n"
+        f"{i4}ranked.append({{\"symbol\": sym, \"side\": side, \"funding\": rate, **scored}})\n"
+        f"{ind}ranked.sort(key=lambda row: abs(row[\"score\"]), reverse=True)\n"
+        f"{ind}if not ranked:\n"
+        f"{i4}logger.info(\n"
+        f"{i8}f\"📅 DailyCarry | no trade | scanned={{len(liquid)}} \"\n"
+        f"{i8}f\"range={{rejected['range']}} spike={{rejected['spike']}} \"\n"
+        f"{i8}f\"funding={{rejected['funding']}} busy={{rejected['busy']}}\"\n"
+        f"{i4})\n"
+        f"{i4}return\n"
+        f"{ind}mrs = strategy_by_name(\"MomentumRS\")\n"
+        f"{ind}if mrs is None:\n"
+        f"{i4}return\n"
+        f"{ind}for best in ranked[:6]:\n"
+        f"{i4}sym = best[\"symbol\"]\n"
+        f"{i4}if sym in TRADFI_BLACKLIST or sym in _IMPULSE_STOCKS or sym in temp_notional_blacklist:\n"
+        f"{i8}continue\n"
+        f"{i4}side = best[\"side\"]\n"
+        f"{i4}px = float(best[\"px\"])\n"
+        f"{i4}if px <= 0:\n"
+        f"{i8}continue\n"
+        f"{i4}try:\n"
+        f"{i8}book = await client.futures_order_book(symbol=sym, limit=5)\n"
+        f"{i8}bid = float(book[\"bids\"][0][0])\n"
+        f"{i8}ask = float(book[\"asks\"][0][0])\n"
+        f"{i8}mid = (bid + ask) / 2.0\n"
+        f"{i8}if mid <= 0 or (ask - bid) / mid > 0.0015:\n"
+        f"{i12}logger.info(f\"📅 DailyCarry skip {{sym}} | wide book\")\n"
+        f"{i12}return\n"
+        f"{i8}px = mid\n"
+        f"{i4}except Exception as e:\n"
+        f"{i8}logger.info(f\"📅 DailyCarry book {{sym}} | {{e}}\")\n"
+        f"{i8}return\n"
+        f"{i4}dist = float(best[\"atr\"]) * float(getattr(config, \"DAILY_CARRY_STOP_ATR\", 1.20))\n"
+        f"{i4}dist = min(max(dist, px * float(getattr(config, \"DAILY_CARRY_STOP_MIN_PCT\", 0.012))),\n"
+        f"{i8}px * float(getattr(config, \"DAILY_CARRY_STOP_MAX_PCT\", 0.035)))\n"
+        f"{i4}_momentum_stop[sym] = dist\n"
+        f"{i4}quality = {{\n"
+        f"{i8}\"tier\": \"B\",\n"
+        f"{i8}\"score\": 72,\n"
+        f"{i8}\"daily_carry\": True,\n"
+        f"{i8}\"momentum_rs\": False,\n"
+        f"{i8}\"impulse\": False,\n"
+        f"{i8}\"risk_multiplier\": 1.0,\n"
+        f"{i4}}}\n"
+        f"{i4}logger.info(\n"
+        f"{i8}f\"📅 DAILY {{side}} {{sym}} | 7d={{best['ret']*100:+.1f}}% score={{best['score']:.2f}} \"\n"
+        f"{i8}f\"funding={{best['funding']*100:.4f}}% stop={{dist/px*100:.2f}}%\"\n"
+        f"{i4})\n"
+        f"{i4}opened = await place_full_entry_order(\n"
+        f"{i8}mrs, sym, side, px, dist, \"B\", \"MomentumRS\",\n"
+        f"{i8}0.72, quality, None, None, 1.0,\n"
+        f"{i4})\n"
+        f"{i4}if opened:\n"
+        f"{i8}return\n"
+        f"{i4}if sym in SYMBOL_BLACKLIST or sym in temp_notional_blacklist:\n"
+        f"{i8}logger.info(f\"📅 DailyCarry next after stock {{sym}}\")\n"
+        f"{i8}continue\n"
+        f"{i4}return\n"
+    )
+    src = src[:daily_hits[0].start()] + new_daily + src[daily_hits[0].end():]
 
     old_crowd = '''    best = None
     rejected = {"fund": 0, "far": 0, "side": 0, "bars": 0, "busy": 0}
