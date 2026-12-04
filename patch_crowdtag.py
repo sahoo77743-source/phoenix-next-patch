@@ -44,18 +44,18 @@ def main() -> int:
         ),
         (
             "hour_manage",
-            '''                if not trade.get("impulse") and not trade.get("daily_carry"):
+            '''                if not trade.get("impulse") and not trade.get("daily_carry") and not trade.get("snap"):
                     hour_reason = await winner_hour_break_reason(symbol, side, current_price, peak_for_hour)
 ''',
-            '''                if not trade.get("impulse") and not trade.get("daily_carry") and not trade.get("crowd"):
+            '''                if not trade.get("impulse") and not trade.get("daily_carry") and not trade.get("snap") and not trade.get("crowd"):
                     hour_reason = await winner_hour_break_reason(symbol, side, current_price, peak_for_hour)
 ''',
         ),
         (
             "hour_fast",
-            '''                        if not trade.get("impulse") and not trade.get("daily_carry") and peak_now >= float(getattr(config, "WINNER_HOLD_PEAK_R", 0.50)):
+            '''                        if not trade.get("impulse") and not trade.get("daily_carry") and not trade.get("snap") and peak_now >= float(getattr(config, "WINNER_HOLD_PEAK_R", 0.50)):
 ''',
-            '''                        if not trade.get("impulse") and not trade.get("daily_carry") and not trade.get("crowd") and peak_now >= float(getattr(config, "WINNER_HOLD_PEAK_R", 0.50)):
+            '''                        if not trade.get("impulse") and not trade.get("daily_carry") and not trade.get("snap") and not trade.get("crowd") and peak_now >= float(getattr(config, "WINNER_HOLD_PEAK_R", 0.50)):
 ''',
         ),
         (
